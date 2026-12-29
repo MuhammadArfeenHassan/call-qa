@@ -29,16 +29,25 @@ the answer key.
 
 ## Results
 
-All 1,004 test chats, baseline trained on the 8,034 training chats:
+The same 300 random test chats for both scorers. The baseline is trained on 8,034 labeled
+chats; Gemini 3.5 Flash-Lite gets no training data, only the intent list and step descriptions.
 
-| Scorer | Intent accuracy | Intent macro-F1 | Steps precision | Steps recall | Steps F1 | All steps right | Scorecard agrees |
-|---|---|---|---|---|---|---|---|
-| Baseline (TF-IDF + logistic regression) | 91.5% | 90.5% | 92.0% | 88.0% | 90.0% | 65.1% | 88.4% |
+| Scorer | Intent accuracy | Steps precision | Steps recall | Steps F1 | All steps right | Scorecard agrees |
+|---|---|---|---|---|---|---|
+| Baseline (TF-IDF + logistic regression) | 90.3% | 91.5% | 87.4% | 89.4% | 64.0% | 88.0% |
+| Gemini 3.5 Flash-Lite, no training data | 84.7% | 77.1% | 74.8% | 76.0% | 36.7% | 77.3% |
+| **Difference (95% interval)** | **-5.7 pts [-9.3, -2.0]** | | | **-13.4 pts [-16.0, -10.8]** | | **-10.7 pts [-16.0, -5.7]** |
 
-<!-- TODO after the LLM run: add its row (300 test calls), the paired-bootstrap line, and the
-cost per 1,000 calls from results/report_*.md -->
+On all 1,004 test chats the baseline scores 91.5% intent accuracy and 90.0% steps F1.
+Gemini used about 2,400 input tokens and 70 output tokens per chat, at 1.4 s per chat
+(Gemini API free tier).
 
-Full report: [`results/report_baseline_n1004.md`](results/report_baseline_n1004.md).
+Reports: [`results/report_baseline_gemini-3.5-flash-lite_n300.md`](results/report_baseline_gemini-3.5-flash-lite_n300.md)
+(per-step tables for both scorers) and [`results/report_baseline_n1004.md`](results/report_baseline_n1004.md).
+
+**In one line:** with no labeled calls, an LLM gets about 85% of intents and three-quarters
+of agent steps right on day one. 8,000 labeled calls are worth another 6 points on intent and
+13 on steps, and the reasons for the LLM's gap are specific (finding 3).
 
 ## Findings
 
@@ -58,14 +67,36 @@ for. A scorecard that just ticks boxes would bury the real misses under false fl
 needs the procedure's branches (if the purchase is over 90 days old, no refund), which is
 where an LLM reading the guide could help.
 
-**2. Agents announce checks but not changes.** Steps the customer has to take part in are
-easy to spot: pulling up the account (98% recall), validating a purchase (96%), asking the
-customer to log out and in (98%). Changes the agent makes in the background are not:
-placing an order for the customer (57% recall), changing the account (71%), issuing a
-refund (71%). In the transcript these often show up only as "all done!". For QA, the
-transcript alone can't confirm the actions that cost money. They need the system log.
+**2. Agents announce checks but not changes.** Steps the customer takes part in are
+easy to spot: the baseline finds pulling up the account (98% recall on all 1,004 chats),
+validating a purchase (96%) and asking the customer to log out and in (98%). Changes the agent
+makes in the background are harder: placing an order for the customer (57%), changing the
+account (71%), issuing a refund (71%). In the chat these often show up only as "all done!".
+The LLM, which reads for meaning rather than familiar phrasing, catches more of them on the
+300-chat sample (refund 82% vs 73%, account change 83% vs 70%, sending a link 90% vs 68%;
+each from about 20 chats, so treat these as directional). But both miss a third of orders
+placed for the customer. For the steps that cost money, the transcript alone can't confirm
+what happened. QA needs the system log too.
 
-**3. The hardest intents differ by one fact.** The baseline's most common mix-ups are pairs
+**3. The LLM's mistakes are about the company's systems, not the conversation.** Its biggest
+losses are on steps that mean the same thing to the customer but are separate actions in the
+store's tools:
+
+- *Verify identity* vs *validate purchase*: 23 of its 42 false "verified identity" calls were
+  purchase validations (username, email and order ID instead of name, account and zip). The
+  customer is proving who they are either way; the agent uses a different screen.
+- *Record reason* (36% precision, 39% recall): it marks a reason whenever the customer gives
+  one ("they weigh a TON and make my calves sore"), but agents only log a reason in some
+  procedures, and sometimes they log it as *enter details* instead.
+
+Where a step has a clear real-world meaning (a promo code, a new password, a link) Gemini is
+as good as the trained model or better. The gap comes from house conventions a model can't
+know from one description. That points to the fix: a handful of labeled calls per procedure
+in the prompt, or the trained model for convention-heavy steps and the LLM for the rest.
+It also matters for the scorecard: Gemini flags 204 of 300 calls as missing a step, against
+152 by the log, so 3 in 10 of its flags are false (the baseline: 1 in 10).
+
+**4. The hardest intents differ by one fact.** The baseline's most common mix-ups are pairs
 like *promo code invalid* vs *promo code out of date*, and *due date* vs *due amount* of a
 subscription bill. The customer often says the same words for both. The difference only
 shows up later in the chat, or only in the store's systems.
