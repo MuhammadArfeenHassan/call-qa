@@ -12,7 +12,7 @@ ONTOLOGY = {"intents": {"subflows": {
     "storewide_query": ["pricing", "timing"],
 }}}
 GUIDELINES = {
-    "Account Access": {"subflows": {"Recover Username": {}, "Recover Password": {}}},
+    "Account Access": {"subflows": {"Recover Username": {"note": "customer’s “username”"}, "Recover Password": {}}},
     "Storewide Query": {"subflows": {"Pricing FAQ": {}, "Timing FAQ": {}}},
 }
 KB = {
@@ -75,9 +75,9 @@ def make_abcd(data_dir: str, per_intent: dict | None = None, seed: int = 0) -> s
                 convos.append(_convo(cid, t, rng, skip_last_action=(t[1] == "recover_password" and k % 3 == 0)))
                 cid += 1
         out[split] = convos
-    with gzip.open(os.path.join(data_dir, "abcd_v1.1.json.gz"), "wt") as f:
-        json.dump(out, f)
+    with gzip.open(os.path.join(data_dir, "abcd_v1.1.json.gz"), "wt", encoding="utf-8") as f:
+        json.dump(out, f, ensure_ascii=False)
     for name, obj in (("ontology.json", ONTOLOGY), ("guidelines.json", GUIDELINES), ("kb.json", KB)):
-        with open(os.path.join(data_dir, name), "w") as f:
-            json.dump(obj, f)
+        with open(os.path.join(data_dir, name), "w", encoding="utf-8") as f:
+            json.dump(obj, f, ensure_ascii=False)
     return data_dir

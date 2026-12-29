@@ -115,13 +115,13 @@ def _area_key(name: str) -> str:
 
 
 def load_abcd(data_dir: str = "data") -> ABCD:
-    with open(os.path.join(data_dir, "ontology.json")) as f:
+    with open(os.path.join(data_dir, "ontology.json"), encoding="utf-8") as f:
         ontology = json.load(f)["intents"]["subflows"]
-    with open(os.path.join(data_dir, "guidelines.json")) as f:
+    with open(os.path.join(data_dir, "guidelines.json"), encoding="utf-8") as f:
         guidelines = json.load(f)
-    with open(os.path.join(data_dir, "kb.json")) as f:
+    with open(os.path.join(data_dir, "kb.json"), encoding="utf-8") as f:
         kb = json.load(f)
-    with gzip.open(os.path.join(data_dir, "abcd_v1.1.json.gz"), "rt") as f:
+    with gzip.open(os.path.join(data_dir, "abcd_v1.1.json.gz"), "rt", encoding="utf-8") as f:
         raw = json.load(f)
 
     # Display names come from the guidelines, listed in the same order as the ontology.

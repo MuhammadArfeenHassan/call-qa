@@ -129,7 +129,7 @@ def test_cli_end_to_end(data_dir, data, tmp_path, capsys):
     rc = main(["--data-dir", data_dir, "--out", out, "--n", "0", "--llm", "openai", "--model", "fake-model",
                "--price-in", "1", "--price-out", "5"], client=client)
     assert rc == 0
-    report = open(os.path.join(out, "report_baseline_fake-model_n24.md")).read()
+    report = open(os.path.join(out, "report_baseline_fake-model_n24.md"), encoding="utf-8").read()
     assert "| fake-model | 100.0% |" in report and "Is the difference real?" in report
     assert "per 1,000 calls" in report
     assert os.path.exists(os.path.join(out, "predictions_fake-model.csv"))
