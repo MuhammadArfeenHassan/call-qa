@@ -1,0 +1,7 @@
+data/
+__pycache__/
+*.pyc
+.pytest_cache/
+results/cache/
+results/predictions_*.csv
+.venv/

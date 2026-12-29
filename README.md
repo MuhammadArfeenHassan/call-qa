@@ -1,0 +1,162 @@
+# Call QA: scoring support conversations against what agents actually did
+
+![tests](https://github.com/MuhammadArfeenHassan/call-qa/actions/workflows/tests.yml/badge.svg)
+
+Conversation-intelligence tools read customer-service transcripts and fill in a QA scorecard:
+what the customer wanted, and whether the agent verified identity, issued the refund,
+escalated when they should have. This project measures how well that works, using the one
+thing most transcript datasets don't have: **a log of what the agent really did in the
+company's systems**.
+
+It uses ASAPP's public [ABCD dataset](https://github.com/asappresearch/abcd): 10,042
+support chats for an online clothing store, each with the customer's intent (55 kinds) and
+the agent's system actions. Scorers see only the conversation. The log is kept back as
+the answer key.
+
+- **Two scorers, same calls**: a TF-IDF + logistic regression baseline trained on 8,034
+  labeled chats, and any LLM (Claude, OpenAI, Gemini, or a local model through Ollama)
+  with no training data, only a description of each intent and step
+- **Three measures**: intent, each of 16 agent steps (precision and recall against the
+  log), and agreement with the scorecard a QA team would build
+- **Differences tested**: paired bootstrap over calls, so a gap between scorers comes with
+  a 95% interval
+- **Auditable LLM answers**: the model quotes the words behind every step it reports
+- **Cheap to rerun**: LLM answers are cached on disk, so reruns cost nothing and an
+  interrupted run picks up where it stopped
+- **Tested**: 7 tests on small synthetic chats in ABCD's format (with a fake model), run
+  by GitHub Actions on every push
+
+## Results
+
+All 1,004 test chats, baseline trained on the 8,034 training chats:
+
+| Scorer | Intent accuracy | Intent macro-F1 | Steps precision | Steps recall | Steps F1 | All steps right | Scorecard agrees |
+|---|---|---|---|---|---|---|---|
+| Baseline (TF-IDF + logistic regression) | 91.5% | 90.5% | 92.0% | 88.0% | 90.0% | 65.1% | 88.4% |
+
+<!-- TODO after the LLM run: add its row (300 test calls), the paired-bootstrap line, and the
+cost per 1,000 calls from results/report_*.md -->
+
+Full report: [`results/report_baseline_n1004.md`](results/report_baseline_n1004.md).
+
+## Findings
+
+**1. A literal checklist flags half of all calls.** The guide lists the steps each intent
+calls for. By the system log, 494 of 1,004 test chats (49%) skip at least one of them. But
+the guide lists every branch of the procedure, not one path. The 8 most common gap
+patterns cover 97 of those calls; reading one example of each, 7 were the agent doing the
+right thing:
+
+- The search bar worked again after the customer logged out and back in, so the later
+  troubleshooting steps weren't needed.
+- A bronze member asking about a refund has to wait the full 7 days, so nothing is updated.
+- The system said the "missing" subscription was still active, so nothing needed reinstating.
+
+Only 1 was a real deviation: the agent used a different identity check than the guide asks
+for. A scorecard that just ticks boxes would bury the real misses under false flags. It
+needs the procedure's branches (if the purchase is over 90 days old, no refund), which is
+where an LLM reading the guide could help.
+
+**2. Agents announce checks but not changes.** Steps the customer has to take part in are
+easy to spot: pulling up the account (98% recall), validating a purchase (96%), asking the
+customer to log out and in (98%). Changes the agent makes in the background are not:
+placing an order for the customer (57% recall), changing the account (71%), issuing a
+refund (71%). In the transcript these often show up only as "all done!". For QA, the
+transcript alone can't confirm the actions that cost money. They need the system log.
+
+**3. The hardest intents differ by one fact.** The baseline's most common mix-ups are pairs
+like *promo code invalid* vs *promo code out of date*, and *due date* vs *due amount* of a
+subscription bill. The customer often says the same words for both. The difference only
+shows up later in the chat, or only in the store's systems.
+
+## How it works
+
+```
+ABCD chat ──> transcript (agent + customer turns)  ──> scorer ──> intent + steps + quotes
+         └──> system log (hidden from the scorer)  ──────────────> answer key
+```
+
+1. **Data** (`src/callqa/data.py`): loads ABCD, removes the system actions from each
+   transcript and keeps them as ground truth. ABCD's finer FAQ labels are folded into its
+   official 55 intents. Each intent gets one example request from the training split (the
+   one closest to that intent's average wording) for the LLM prompt.
+2. **Scorers** (`src/callqa/scorers.py`): the baseline, and an LLM scorer that sends one
+   prompt per chat (about 2,700 tokens) and gets back JSON: intent, steps, and a quote per step.
+3. **Evaluation** (`src/callqa/evaluate.py`): accuracy and macro-F1 for intent; precision,
+   recall and F1 per step; scorecard agreement; paired bootstrap between scorers; the most
+   confused intents; a Markdown report and a CSV of every prediction.
+
+The 16 tracked steps are the agent actions a reviewer cares about. Internal lookups (FAQ
+search, the "oracle" that checks a claim) are left out: the customer never hears about them.
+
+## Run it
+
+```bash
+pip install -r requirements.txt
+python scripts/download_data.py          # ABCD, about 42 MB, into data/
+python scripts/evaluate.py --n 0         # baseline on all 1,004 test chats, about 30 s
+```
+
+With an LLM (scores a random 300 test chats by default; `--n 0` for all):
+
+```bash
+pip install -r requirements-llm.txt
+
+# Claude
+export ANTHROPIC_API_KEY=...
+python scripts/evaluate.py --llm anthropic --model claude-haiku-5-5
+
+# OpenAI
+export OPENAI_API_KEY=...
+python scripts/evaluate.py --llm openai --model <model name>
+
+# Gemini (has a free tier), through its OpenAI-compatible endpoint
+export GEMINI_API_KEY=...
+python scripts/evaluate.py --llm openai --model <Gemini model name> \
+    --base-url https://generativelanguage.googleapis.com/v1beta/openai/ --api-key-env GEMINI_API_KEY
+
+# A local model with Ollama, no key, no cost
+python scripts/evaluate.py --llm openai --model llama3.1 --base-url http://localhost:11434/v1
+```
+
+On Windows PowerShell, set the key with `$env:ANTHROPIC_API_KEY="..."`. `--price-in` and
+`--price-out` (USD per million tokens, from the provider's pricing page) add a cost line to the report. With Claude, the shared
+system prompt is cached, so the real bill is lower than that line.
+
+Outputs in `results/`: `report_<scorers>_n<calls>.md`, `predictions_<scorer>.csv` (every
+call, with missed and false-alarm steps and the model's quotes), and `cache/`.
+
+Tests: `pip install -r requirements-dev.txt` then `python -m pytest`.
+
+## Design decisions
+
+- **The system log as ground truth.** Human QA scores disagree with each other. The log
+  records what happened, so step recall means something exact.
+- **The LLM gets no training data.** A new customer of a conversation-AI vendor has no
+  labeled calls. The baseline shows what 8,000 labeled calls buy; the LLM shows what you
+  get on day one.
+- **Same calls, paired comparison.** LLM runs cost money, so they use a sample. The
+  baseline is scored on the exact same sample, and the bootstrap resamples calls for both
+  at once.
+- **Quotes for every step.** A QA lead won't trust a checkbox they can't check. The quotes
+  also make the errors easy to read in the predictions CSV.
+- **Bad answers are counted, not dropped.** If the model's reply isn't valid JSON or names
+  an intent that doesn't exist, the call counts as wrong and the report says how often.
+
+## Project layout
+
+```
+src/callqa/data.py        load ABCD, split transcript from system log, intents and steps
+src/callqa/scorers.py     baseline, prompt, answer parsing, Claude / OpenAI-compatible clients, cache
+src/callqa/evaluate.py    metrics, scorecard, paired bootstrap, report
+src/callqa/cli.py         the evaluate command
+scripts/                  download_data.py, evaluate.py
+tests/                    synthetic ABCD-format chats and tests (fake model, no API key)
+results/                  reports (predictions and cache are not committed)
+```
+
+## Data
+
+ABCD: Derek Chen, Howard Chen, Yi Yang, Alexander Lin, Zhou Yu. *Action-Based Conversations
+Dataset: A Corpus for Building More In-Depth Task-Oriented Dialogue Systems.* NAACL 2021.
+MIT license. The data is downloaded from the authors' repository, not stored here.
