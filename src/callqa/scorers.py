@@ -214,7 +214,7 @@ class LLMScorer:
     an interrupted run picks up where it stopped."""
 
     def __init__(self, client, model_name: str, intents: list[Intent], cache_path: str | None = None,
-                 workers: int = 4, retries: int = 3):
+                 workers: int = 4, retries: int = 6):
         self.client = client
         self.name = model_name
         self.intents = intents
@@ -250,7 +250,9 @@ class LLMScorer:
                 break
             except Exception as exc:  # rate limits, timeouts: back off and retry
                 last_exc = exc
-                time.sleep(2 ** attempt * 2)
+                if attempt < self.retries - 1:
+                    # 5, 10, 20, 40, 60 s: long enough for per-minute rate limits to reset
+                    time.sleep(min(60, 5 * 2 ** attempt))
         else:
             return {"key": key, "call_id": call.call_id, "text": "", "error": f"{type(last_exc).__name__}: {last_exc}"}
         with self._lock:

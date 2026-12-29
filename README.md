@@ -22,7 +22,8 @@ the answer key.
   a 95% interval
 - **Auditable LLM answers**: the model quotes the words behind every step it reports
 - **Cheap to rerun**: LLM answers are cached on disk, so reruns cost nothing and an
-  interrupted run picks up where it stopped
+  interrupted run picks up where it stopped. Rate-limited requests are retried with waits
+  of up to a minute; calls that still fail are retried on the next run
 - **Tested**: 7 tests on small synthetic chats in ABCD's format (with a fake model), run
   by GitHub Actions on every push
 
