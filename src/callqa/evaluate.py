@@ -178,9 +178,12 @@ def _pct(x: float) -> str:
 
 
 def write_report(path: str, scored: list[Scored], required, all_calls_baseline: dict | None = None,
-                 price: dict | None = None) -> str:
+                 price: dict | None = None, comparisons: list[tuple[int, int]] | None = None,
+                 notes: list[str] | None = None) -> str:
+    """``comparisons``: (a, b) index pairs into ``scored`` to test b - a (default: each vs the first)."""
     sums = [summarize(s, required) for s in scored]
     lines = [f"# Call scoring results\n", f"{sums[0]['calls']} test calls, same calls for every scorer.\n"]
+    lines += [f"{n}\n" for n in (notes or [])]
     lines += [
         "| Scorer | Intent accuracy | Intent macro-F1 | Area accuracy | Steps precision | Steps recall | Steps F1 "
         "| All steps right | Scorecard agrees | Unusable answers |",
@@ -211,11 +214,11 @@ def write_report(path: str, scored: list[Scored], required, all_calls_baseline: 
     if len(scored) > 1:
         lines += ["\n## Is the difference real?\n", "Paired bootstrap over calls, 95% interval (second minus first).\n",
                   "| Comparison | Intent accuracy | Steps F1 | Scorecard agreement |", "|---|---|---|---|"]
-        for s in scored[1:]:
-            d = paired_bootstrap(scored[0], s, required)
+        for ia, ib in comparisons or [(0, i) for i in range(1, len(scored))]:
+            d = paired_bootstrap(scored[ia], scored[ib], required)
             cells = [f"{100*v[0]:+.1f} pts [{100*v[1]:+.1f}, {100*v[2]:+.1f}]" for v in
                      (d["intent_accuracy"], d["steps_micro_f1"], d["scorecard_agreement"])]
-            lines.append(f"| {s.name} vs {scored[0].name} | " + " | ".join(cells) + " |")
+            lines.append(f"| {scored[ib].name} vs {scored[ia].name} | " + " | ".join(cells) + " |")
 
     for s, m in zip(scored, sums):
         lines += [f"\n## {s.name}: step by step\n",

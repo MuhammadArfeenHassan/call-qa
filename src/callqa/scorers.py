@@ -214,12 +214,12 @@ class LLMScorer:
     an interrupted run picks up where it stopped."""
 
     def __init__(self, client, model_name: str, intents: list[Intent], cache_path: str | None = None,
-                 workers: int = 4, retries: int = 6):
+                 workers: int = 4, retries: int = 6, system: str | None = None):
         self.client = client
         self.name = model_name
         self.intents = intents
         self.intent_ids = [i.id for i in intents]
-        self.system = build_system_prompt(intents)
+        self.system = system or build_system_prompt(intents)
         self.workers, self.retries = workers, retries
         self.cache_path = cache_path
         self.cache: dict[str, dict] = {}

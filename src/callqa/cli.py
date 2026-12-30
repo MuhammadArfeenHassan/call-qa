@@ -20,6 +20,7 @@ import random
 import re
 import time
 
+from .cards import build_system_prompt_with_cards, sample_per_intent
 from .data import STEPS, load_abcd
 from .evaluate import Scored, summarize, write_report
 from .scorers import AnthropicClient, BaselineScorer, LLMScorer, OpenAICompatibleClient
@@ -65,6 +66,9 @@ def parse_args(argv=None):
     ap.add_argument("--workers", type=int, default=4, help="LLM requests in parallel")
     ap.add_argument("--price-in", type=float, help="USD per million input tokens, to report cost")
     ap.add_argument("--price-out", type=float, help="USD per million output tokens")
+    ap.add_argument("--shots", type=int, default=0,
+                    help="few-label experiment: also score with only this many labeled training calls per intent "
+                         "(a baseline trained on them, and the LLM with procedure cards built from them)")
     args = ap.parse_args(argv)
     if args.llm != "none" and not args.model:
         ap.error("--model is required with --llm")
@@ -86,22 +90,49 @@ def main(argv=None, client=None) -> int:
     scored = [Scored("baseline", test, base.predict(test))]
     base_all = summarize(Scored("baseline", test_all, base.predict(test_all)), data.required_steps)
     price = {}
+    notes, few = [], []
+    if args.shots:
+        few = sample_per_intent(data.calls["train"], args.shots, args.seed)
+        print(f"Few-label experiment: {len(few)} labeled training calls ({args.shots} per intent)")
+        name_k = f"baseline-{args.shots}shot"
+        scored.append(Scored(name_k, test, BaselineScorer().fit(few).predict(test)))
+        notes.append(f"`{name_k}` and `+cards{args.shots}` use the same {len(few)} labeled training calls "
+                     f"({args.shots} per intent, seed {args.seed}); `baseline` uses all {len(data.calls['train']):,}.")
 
     if args.llm != "none":
         name = f"{args.model}"
         slug = re.sub(r"[^A-Za-z0-9._-]+", "_", name)
         print(f"Scoring with {name} (answers cached in {args.out}/cache/{slug}.jsonl) ...")
-        llm = LLMScorer(client or make_client(args), name, data.intents,
+        client = client or make_client(args)
+        llm = LLMScorer(client, name, data.intents,
                         cache_path=os.path.join(args.out, "cache", f"{slug}.jsonl"), workers=args.workers)
         scored.append(Scored(name, test, llm.predict(test)))
+        names = [name]
+        if args.shots:
+            name_c = f"{name}+cards{args.shots}"
+            system = build_system_prompt_with_cards(data.intents, few)
+            print(f"Scoring with {name_c} (prompt about {len(system) // 4:,} tokens; answers cached in "
+                  f"{args.out}/cache/{slug}_cards{args.shots}_seed{args.seed}.jsonl) ...")
+            llm_c = LLMScorer(client, name_c, data.intents, system=system, workers=args.workers,
+                              cache_path=os.path.join(args.out, "cache", f"{slug}_cards{args.shots}_seed{args.seed}.jsonl"))
+            scored.append(Scored(name_c, test, llm_c.predict(test)))
+            names.append(name_c)
         if args.price_in is not None and args.price_out is not None:
-            price[name] = (args.price_in, args.price_out)
+            for n in names:
+                price[n] = (args.price_in, args.price_out)
 
     tag = "_".join(re.sub(r"[^A-Za-z0-9._-]+", "_", s.name) for s in scored)
     report = os.path.join(args.out, f"report_{tag}_n{len(test)}.md")
-    write_report(report, scored, data.required_steps, all_calls_baseline=base_all, price=price)
+    idx = {s.name: i for i, s in enumerate(scored)}
+    comparisons = [(0, i) for i in range(1, len(scored))]
+    cards = [s.name for s in scored if "+cards" in s.name]
+    if cards:  # the questions the experiment asks: do cards beat zero-shot, and the baseline on the same labels?
+        c = idx[cards[0]]
+        comparisons = [(c - 1, c), (idx[f"baseline-{args.shots}shot"], c), (0, c), (0, c - 1)]
+    write_report(report, scored, data.required_steps, all_calls_baseline=base_all, price=price,
+                 comparisons=comparisons, notes=notes)
     for s in scored:
-        write_predictions(os.path.join(args.out, f"predictions_{re.sub(r'[^A-Za-z0-9._-]+', '_', s.name)}.csv"), s)
+        write_predictions(os.path.join(args.out, f"predictions_{re.sub(r'[^A-Za-z0-9._+-]+', '_', s.name)}.csv"), s)
 
     print()
     for s in scored:

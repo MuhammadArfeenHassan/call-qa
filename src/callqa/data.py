@@ -66,6 +66,7 @@ class Call:
     intent: str
     turns: tuple[tuple[str, str], ...]  # (speaker, text), speaker in {"agent", "customer"}
     actions: tuple[str, ...] = field(default=())  # system log, in order (hidden from scorers)
+    action_at: tuple[int, ...] = field(default=())  # for each action, how many chat turns came before it
 
     @property
     def steps(self) -> frozenset[str]:
@@ -133,13 +134,14 @@ def load_abcd(data_dir: str = "data") -> ABCD:
         out = []
         for c in convos:
             flow = c["scenario"]["flow"]
-            turns, actions = [], []
+            turns, actions, action_at = [], [], []
             if len(c["original"]) != len(c["delexed"]):
                 raise ValueError(f"convo {c['convo_id']}: original and delexed turns differ in length")
             for orig, dlx in zip(c["original"], c["delexed"]):
                 speaker, text = orig
                 if speaker == "action":
                     actions.append(dlx["targets"][2])
+                    action_at.append(len(turns))
                 else:
                     turns.append((speaker, text))
             out.append(
@@ -150,6 +152,7 @@ def load_abcd(data_dir: str = "data") -> ABCD:
                     intent=_canonical_intent(flow, c["scenario"]["subflow"], known),
                     turns=tuple(turns),
                     actions=tuple(actions),
+                    action_at=tuple(action_at),
                 )
             )
         calls[split] = sorted(out, key=lambda x: int(x.call_id))

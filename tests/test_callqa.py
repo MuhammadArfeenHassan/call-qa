@@ -135,3 +135,44 @@ def test_cli_end_to_end(data_dir, data, tmp_path, capsys):
     assert os.path.exists(os.path.join(out, "predictions_fake-model.csv"))
     assert os.path.exists(os.path.join(out, "cache", "fake-model.jsonl"))
     assert "fake-model" in capsys.readouterr().out
+
+
+def test_cards_teach_procedures_from_few_calls(data):
+    from callqa.cards import build_system_prompt_with_cards, exchange_before, procedures, sample_per_intent, step_examples
+    from callqa.scorers import build_system_prompt
+
+    few = sample_per_intent(data.calls["train"], 3, seed=0)
+    assert len(few) == 12 and all(c.split == "train" for c in few)
+    assert sorted(c.intent for c in few).count("recover_password") == 3
+
+    call = next(c for c in data.calls["train"] if c.intent == "recover_username")
+    pos = call.action_at[call.actions.index("verify-identity")]
+    assert exchange_before(call, pos) == ("Thanks. I also need your zip code and order ID to verify you.",
+                                          "12345 and order 999")
+
+    procs = procedures(data.calls["train"])  # every 3rd password call skips make-password
+    assert procs["recover_username"] == (["pull-up-account", "verify-identity"], [])
+    assert procs["recover_password"] == (["pull-up-account", "enter-details", "make-password"], [])
+    assert procs["pricing"] == ([], [])
+    ex = step_examples(few)
+    assert ex["verify-identity"][0][1].startswith("Thanks. I also need your zip code")
+    assert ex["promo-code"] == []
+
+    base = build_system_prompt(data.intents)
+    with_cards = build_system_prompt_with_cards(data.intents, few)
+    assert with_cards.startswith(base.split("\nRules:\n")[0]) and with_cards.endswith(base.split("\nRules:\n")[1])
+    assert "  recover_password: pull-up-account, enter-details, make-password" in with_cards
+    assert "from 12 reviewed chats" in with_cards
+
+
+def test_cli_few_label_experiment(data_dir, data, tmp_path):
+    out = str(tmp_path / "results")
+    client = FakeClient(gold_answers(data.calls["test"]))
+    assert main(["--data-dir", data_dir, "--out", out, "--n", "0", "--shots", "3", "--llm", "openai",
+                 "--model", "m"], client=client) == 0
+    report = open(os.path.join(out, "report_baseline_baseline-3shot_m_m_cards3_n24.md"), encoding="utf-8").read()
+    for line in ("| m+cards3 vs m |", "| m+cards3 vs baseline-3shot |", "| m+cards3 vs baseline |", "| m vs baseline |"):
+        assert line in report
+    assert "use the same 12 labeled training calls" in report
+    assert os.path.exists(os.path.join(out, "cache", "m_cards3_seed0.jsonl"))
+    assert os.path.exists(os.path.join(out, "predictions_m+cards3.csv"))

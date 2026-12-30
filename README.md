@@ -24,7 +24,7 @@ the answer key.
 - **Cheap to rerun**: LLM answers are cached on disk, so reruns cost nothing and an
   interrupted run picks up where it stopped. Rate-limited requests are retried with waits
   of up to a minute; calls that still fail are retried on the next run
-- **Tested**: 7 tests on small synthetic chats in ABCD's format (with a fake model), run
+- **Tested**: 9 tests on small synthetic chats in ABCD's format (with a fake model), run
   by GitHub Actions on every push
 
 ## Results
@@ -101,6 +101,36 @@ like *promo code invalid* vs *promo code out of date*, and *due date* vs *due am
 subscription bill. The customer often says the same words for both. The difference only
 shows up later in the chat, or only in the store's systems.
 
+## Experiment: what a few labeled calls buy
+
+Finding 3 says the LLM lacks the store's conventions, which live in labeled calls. A new
+customer of a conversation-AI vendor doesn't have 8,000 of them, but can label a few. So:
+take **3 labeled calls per intent** (165 calls, 2% of the training set) and use them two ways.
+
+- **Baseline-3shot**: the same TF-IDF model, trained on only those 165 calls.
+- **LLM + procedure cards**: the 165 calls compressed into the prompt (about 2,500 extra
+  tokens, instead of ~90,000 for the calls themselves). For each intent, the steps agents
+  usually log; for each step, two real exchanges just before an agent logged it, e.g.
+  `validate-purchase: Agent: "May I have your username, email address, and the order ID?"`.
+  Built by [`src/callqa/cards.py`](src/callqa/cards.py) from training calls only.
+
+Same 300 test chats:
+
+| Scorer | Labeled calls used | Intent accuracy | Steps F1 | Scorecard agrees |
+|---|---|---|---|---|
+| Baseline | 8,034 | 90.3% | 89.4% | 88.0% |
+| Baseline-3shot | 165 | 66.3% | 55.6% | 67.7% |
+| Gemini 3.5 Flash-Lite, zero-shot | 0 | 84.7% | 76.0% | 77.3% |
+| Gemini 3.5 Flash-Lite + cards | 165 | | | |
+
+<!-- TODO: fill the cards row and the comparison from results/report_*cards3*.md -->
+
+With few labels, the trained model collapses (66% intent, 56% steps F1) and the zero-shot
+LLM is far ahead of it.
+
+Run it: `python scripts/evaluate.py --shots 3 --llm ...` (same LLM options as below). Zero-shot
+answers come from the cache if you've run that model before.
+
 ## How it works
 
 ```
@@ -155,6 +185,8 @@ On Windows PowerShell, set the key with `$env:ANTHROPIC_API_KEY="..."`. `--price
 `--price-out` (USD per million tokens, from the provider's pricing page) add a cost line to the report. With Claude, the shared
 system prompt is cached, so the real bill is lower than that line.
 
+Add `--shots 3` to also run the few-label experiment above (`--shots 5` for 5 calls per intent).
+
 Outputs in `results/`: `report_<scorers>_n<calls>.md`, `predictions_<scorer>.csv` (every
 call, with missed and false-alarm steps and the model's quotes), and `cache/`.
 
@@ -180,6 +212,7 @@ Tests: `pip install -r requirements-dev.txt` then `python -m pytest`.
 ```
 src/callqa/data.py        load ABCD, split transcript from system log, intents and steps
 src/callqa/scorers.py     baseline, prompt, answer parsing, Claude / OpenAI-compatible clients, cache
+src/callqa/cards.py       procedure cards: a few labeled calls compressed into the prompt
 src/callqa/evaluate.py    metrics, scorecard, paired bootstrap, report
 src/callqa/cli.py         the evaluate command
 scripts/                  download_data.py, evaluate.py
