@@ -43,11 +43,13 @@ Gemini used about 2,400 input tokens and 70 output tokens per chat, at 1.4 s per
 (Gemini API free tier).
 
 Reports: [`results/report_baseline_gemini-3.5-flash-lite_n300.md`](results/report_baseline_gemini-3.5-flash-lite_n300.md)
-(per-step tables for both scorers) and [`results/report_baseline_n1004.md`](results/report_baseline_n1004.md).
+(per-step tables for both scorers), [`results/report_few_label_cards3_n300.md`](results/report_few_label_cards3_n300.md)
+(the few-label experiment below) and [`results/report_baseline_n1004.md`](results/report_baseline_n1004.md).
 
 **In one line:** with no labeled calls, an LLM gets about 85% of intents and three-quarters
-of agent steps right on day one. 8,000 labeled calls are worth another 6 points on intent and
-13 on steps, and the reasons for the LLM's gap are specific (finding 3).
+of agent steps right on day one. The gap to a model trained on 8,000 labeled calls comes from
+the company's conventions (finding 3), and [165 labeled calls turned into prompt
+cards](#experiment-what-a-few-labeled-calls-buy) close most of it: steps F1 87.2% against 89.4%.
 
 ## Findings
 
@@ -92,7 +94,7 @@ store's tools:
 Where a step has a clear real-world meaning (a promo code, a new password, a link) Gemini is
 as good as the trained model or better. The gap comes from house conventions a model can't
 know from one description. That points to the fix: a handful of labeled calls per procedure
-in the prompt, or the trained model for convention-heavy steps and the LLM for the rest.
+in the prompt. [The experiment below](#experiment-what-a-few-labeled-calls-buy) tests exactly that.
 It also matters for the scorecard: Gemini flags 204 of 300 calls as missing a step, against
 152 by the log, so 3 in 10 of its flags are false (the baseline: 1 in 10).
 
@@ -121,12 +123,36 @@ Same 300 test chats:
 | Baseline | 8,034 | 90.3% | 89.4% | 88.0% |
 | Baseline-3shot | 165 | 66.3% | 55.6% | 67.7% |
 | Gemini 3.5 Flash-Lite, zero-shot | 0 | 84.7% | 76.0% | 77.3% |
-| Gemini 3.5 Flash-Lite + cards | 165 | | | |
+| **Gemini 3.5 Flash-Lite + cards** | **165** | **83.0%** | **87.2%** | **79.7%** |
 
-<!-- TODO: fill the cards row and the comparison from results/report_*cards3*.md -->
+Paired bootstrap, 95% intervals:
 
-With few labels, the trained model collapses (66% intent, 56% steps F1) and the zero-shot
-LLM is far ahead of it.
+| Comparison | Intent accuracy | Steps F1 |
+|---|---|---|
+| Cards vs zero-shot (same model) | -1.7 pts [-5.0, +1.3] | **+11.3 pts [+8.5, +13.9]** |
+| Cards vs baseline-3shot (same 165 calls) | +16.7 pts [+11.3, +22.3] | +31.6 pts [+28.2, +34.7] |
+| Cards vs baseline (8,034 calls) | -7.3 pts [-11.3, -3.7] | -2.2 pts [-4.0, -0.4] |
+
+What it shows:
+
+- **With few labels, the trained model collapses** (66% intent, 56% steps F1). It never
+  learns most steps: on 10 of the 16 it finds none at all.
+- **The cards fix the steps finding 3 blamed on house conventions.** *Record reason* goes
+  from 37% to 84% F1 (the full baseline: 81%), *verify identity* from 70% to 90% (baseline
+  89%), *validate purchase* from 70% to 86%. Overall steps F1 rises 11 points.
+- **165 labeled calls in a prompt get within 2.2 points of a model trained on 8,034** for
+  steps. The gap is real but small. Intent is still 7 points behind: the cards describe
+  steps, not intents, and intent didn't move.
+- **The scorecard stops over-flagging.** With cards, 90% of Gemini's "missing step" flags
+  are real (zero-shot: 71%, full baseline: 91%). It now catches fewer of the true gaps,
+  67% against the baseline's 85%.
+- **The cost: rare steps.** *Send link* fell from 92% to 69% F1. 6 of the 7 links it now
+  misses come from intents where agents send one in 0-3% of calls (returns, policy
+  questions). Three calls per intent can't show a step that rare, and the cards tell the
+  model to be careful with steps outside the usual procedure. More example calls for the
+  intents where it matters, or dropping that instruction for low-risk steps, are the next
+  things to try.
+- **Price**: the cards about double the prompt (about 5,200 tokens per chat instead of 2,400).
 
 Run it: `python scripts/evaluate.py --shots 3 --llm ...` (same LLM options as below). Zero-shot
 answers come from the cache if you've run that model before.
