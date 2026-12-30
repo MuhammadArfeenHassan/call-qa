@@ -24,7 +24,7 @@ the answer key.
 - **Cheap to rerun**: LLM answers are cached on disk, so reruns cost nothing and an
   interrupted run picks up where it stopped. Rate-limited requests are retried with waits
   of up to a minute; calls that still fail are retried on the next run
-- **Tested**: 9 tests on small synthetic chats in ABCD's format (with a fake model), run
+- **Tested**: 10 tests on small synthetic chats in ABCD's format (with a fake model), run
   by GitHub Actions on every push
 
 ## Results

@@ -64,6 +64,7 @@ def parse_args(argv=None):
     ap.add_argument("--base-url", help="for --llm openai: another OpenAI-compatible API (Gemini, Ollama, Groq...)")
     ap.add_argument("--api-key-env", default="OPENAI_API_KEY", help="env var holding the key for --llm openai")
     ap.add_argument("--workers", type=int, default=4, help="LLM requests in parallel")
+    ap.add_argument("--retries", type=int, default=6, help="tries per LLM request, waiting 5-60 s between them")
     ap.add_argument("--price-in", type=float, help="USD per million input tokens, to report cost")
     ap.add_argument("--price-out", type=float, help="USD per million output tokens")
     ap.add_argument("--shots", type=int, default=0,
@@ -105,7 +106,8 @@ def main(argv=None, client=None) -> int:
         print(f"Scoring with {name} (answers cached in {args.out}/cache/{slug}.jsonl) ...")
         client = client or make_client(args)
         llm = LLMScorer(client, name, data.intents,
-                        cache_path=os.path.join(args.out, "cache", f"{slug}.jsonl"), workers=args.workers)
+                        cache_path=os.path.join(args.out, "cache", f"{slug}.jsonl"), workers=args.workers,
+                        retries=args.retries)
         scored.append(Scored(name, test, llm.predict(test)))
         names = [name]
         if args.shots:
@@ -113,7 +115,7 @@ def main(argv=None, client=None) -> int:
             system = build_system_prompt_with_cards(data.intents, few)
             print(f"Scoring with {name_c} (prompt about {len(system) // 4:,} tokens; answers cached in "
                   f"{args.out}/cache/{slug}_cards{args.shots}_seed{args.seed}.jsonl) ...")
-            llm_c = LLMScorer(client, name_c, data.intents, system=system, workers=args.workers,
+            llm_c = LLMScorer(client, name_c, data.intents, system=system, workers=args.workers, retries=args.retries,
                               cache_path=os.path.join(args.out, "cache", f"{slug}_cards{args.shots}_seed{args.seed}.jsonl"))
             scored.append(Scored(name_c, test, llm_c.predict(test)))
             names.append(name_c)
@@ -135,6 +137,14 @@ def main(argv=None, client=None) -> int:
         write_predictions(os.path.join(args.out, f"predictions_{re.sub(r'[^A-Za-z0-9._+-]+', '_', s.name)}.csv"), s)
 
     print()
+    for s in scored:
+        failed = [p for p in s.preds if p.error and not p.error.startswith(("no JSON", "invalid JSON", "JSON is", "intent not"))]
+        if failed:
+            kinds = sorted({p.error.split(":")[0] for p in failed})
+            print(f"  WARNING: {len(failed)} {s.name} requests failed ({', '.join(kinds)}) and count as wrong answers.")
+            print("           Run the same command again to retry only those (answers so far are cached).")
+            if any("RateLimit" in k or "429" in k for k in kinds):
+                print("           If they fail again right away, the daily free-tier quota is used up: try after it resets.")
     for s in scored:
         m = summarize(s, data.required_steps)
         print(f"  {m['scorer']:24s} intent {m['intent_accuracy']:.1%}  steps F1 {m['steps_micro_f1']:.1%}  "

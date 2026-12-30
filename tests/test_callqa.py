@@ -176,3 +176,14 @@ def test_cli_few_label_experiment(data_dir, data, tmp_path):
     assert "use the same 12 labeled training calls" in report
     assert os.path.exists(os.path.join(out, "cache", "m_cards3_seed0.jsonl"))
     assert os.path.exists(os.path.join(out, "predictions_m+cards3.csv"))
+
+
+def test_cli_warns_about_failed_requests(data_dir, data, tmp_path, capsys):
+    class RateLimited:
+        def complete(self, system, user):
+            raise RuntimeError("RateLimitError: Error code: 429")
+
+    main(["--data-dir", data_dir, "--out", str(tmp_path), "--n", "4", "--llm", "openai", "--model", "rl",
+          "--retries", "1"], client=RateLimited())
+    out = capsys.readouterr().out
+    assert "WARNING: 4 rl requests failed (RuntimeError)" in out and "retry only those" in out
